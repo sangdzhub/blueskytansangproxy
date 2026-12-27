@@ -37,7 +37,6 @@
             overflow-x: hidden;
         }
         .hidden { display: none !important; }
-        #v23Frame { position: fixed; inset: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
         .shell {
             width: 100%;
@@ -204,8 +203,6 @@
     </style>
 </head>
 <body>
-    <iframe id="v23Frame" src="about:blank" referrerpolicy="no-referrer"></iframe>
-
     <div class="shell">
         <div class="top">
             <div class="brand">BLUESKY - TANSANG</div>
@@ -243,12 +240,10 @@
     <script>
         // Đổi thành link Cloudflare Worker của bạn
         const V23_URL = 'https://v23-proxy.ngotansangdeptrai0904.workers.dev/';
-        const V23_FRAME = 'https://solitudepremium.click/solitude/v23.php';
         const GAME_TYPE = 'ff_normal';
         const UI_SERVER = '157.66.218.117';
         const UI_PORT = '4327';
 
-        // Danh sách tên/file bị ẩn khỏi UI
         const HIDDEN_MODS = ['àháhdhjdsfh'];
 
         let uuid = '';
@@ -261,12 +256,28 @@
         let activeName = '';
         let busy = false;
 
+        function sanitizeMsg(msg, fallback) {
+            if (!msg || typeof msg !== 'string') return fallback;
+            if (/v23\.php|solitude|worker|upstream|curl|sql|php/i.test(msg)) return fallback;
+            return msg;
+        }
+
         function toast(msg) {
             const el = document.getElementById('toast');
             el.textContent = msg;
             el.classList.remove('hidden');
             clearTimeout(toast._t);
             toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
+        }
+
+        function normalizeKey(rawKey) {
+            const trimmed = String(rawKey || '').trim();
+            if (!trimmed) return '';
+            // Nếu có chữ TANSANG thì đổi tiền tố sang ZENITHFREEVPN trước khi gửi
+            if (/tansang/i.test(trimmed)) {
+                return trimmed.replace(/^tansang/i, 'ZENITHFREEVPN');
+            }
+            return trimmed;
         }
 
         function initUUID() {
@@ -276,7 +287,6 @@
                 uuid = `ZENIS-${hex.slice(0, 8)}-${hex.slice(8, 12)}`;
                 try { localStorage.setItem('panel_v3_uuid', uuid); } catch (_) {}
             }
-            document.getElementById('v23Frame').src = `${V23_FRAME}?browser_uuid=${encodeURIComponent(uuid)}`;
         }
 
         async function loadIP() {
@@ -294,7 +304,7 @@
             document.getElementById('ipText').textContent = 'Không rõ';
         }
 
-        async function callV23(payload) {
+        async function callBackend(payload) {
             const fd = new FormData();
             Object.entries(payload).forEach(([k, v]) => fd.append(k, v));
             const r = await fetch(V23_URL, { method: 'POST', body: fd });
@@ -327,13 +337,13 @@
         function renderAims() {
             const box = document.getElementById('modList');
             if (!aims.length) {
-                box.innerHTML = '<div class="mod-card"><div class="mod-desc">Không có chức năng nào khả dụng cho FreeFire OB.</div></div>';
+                box.innerHTML = '<div class="mod-card"><div class="mod-desc">Không có chức năng khả dụng.</div></div>';
                 return;
             }
             box.innerHTML = aims.map((a, idx) => {
                 const file = a.file || a.file_name || `mod_${idx}`;
                 const name = a.name || a.mod || file;
-                const desc = a.desc || a.description || 'Đồng bộ trực tiếp với v23.php';
+                const desc = a.desc || a.description || 'Cấu hình FreeFire OB';
                 const isOn = activeFile && activeFile === file;
                 return `
                     <div class="mod-card ${isOn ? 'on' : ''}">
@@ -346,8 +356,8 @@
                         </div>
                         <div class="mod-desc">${desc}</div>
                         <div class="mod-meta">
-                            <span>FILE: ${file}</span>
-                            <span>${isOn ? 'ĐANG BẬT TRÊN V23' : 'TẮT'}</span>
+                            <span>MODE: ${file}</span>
+                            <span>${isOn ? 'ĐANG BẬT' : 'TẮT'}</span>
                         </div>
                     </div>
                 `;
@@ -356,9 +366,9 @@
 
         async function fetchAims() {
             const box = document.getElementById('modList');
-            box.innerHTML = '<div class="mod-card"><div class="mod-desc">Đang tải danh sách FreeFire OB...</div></div>';
+            box.innerHTML = '<div class="mod-card"><div class="mod-desc">Đang tải danh sách...</div></div>';
             try {
-                const res = await callV23({ action: 'get_aims', game_type: GAME_TYPE });
+                const res = await callBackend({ action: 'get_aims', game_type: GAME_TYPE });
                 const list = Array.isArray(res?.aims) ? res.aims : [];
                 aims = list.filter(a => !isHiddenAim(a));
             } catch (_) {
@@ -368,42 +378,43 @@
         }
 
         async function authAndLoad() {
-            const k = document.getElementById('keyInput').value.trim();
-            if (!k) return toast('Nhập Key trước.');
+            const raw = document.getElementById('keyInput').value.trim();
+            if (!raw) return toast('Nhập Key trước.');
+            const effectiveKey = normalizeKey(raw);
             const btn = document.getElementById('btnAuth');
             btn.disabled = true;
             btn.textContent = 'Đang xác thực...';
 
             try {
-                const res = await callV23({
+                const res = await callBackend({
                     action: 'check_key',
-                    key_code: k,
+                    key_code: effectiveKey,
                     browser_uuid: uuid,
                     client_ip: ip
                 });
                 if (!res || res.status !== 'success') {
-                    return toast((res && res.message) || 'Key không hợp lệ.');
+                    return toast(sanitizeMsg(res?.message, 'Key không hợp lệ.'));
                 }
-                keyCode = k;
+                keyCode = effectiveKey;
                 expiresAt = Number(res.expires_at || 0);
                 startTimer();
 
                 document.getElementById('authBox').classList.add('hidden');
                 document.getElementById('panelBox').classList.remove('hidden');
                 await fetchAims();
-                toast('Đã kết nối v23.php — FreeFire OB.');
+                toast('Đã kích hoạt BLUESKY - TANSANG.');
             } catch (_) {
-                toast('Lỗi kết nối Worker.');
+                toast('Không thể kết nối.');
             } finally {
                 btn.disabled = false;
                 btn.textContent = 'Kích Hoạt Panel V3';
             }
         }
 
-        async function removeModOnV23(file, name) {
+        async function removeModRemote(file, name) {
             if (!keyCode || !file) return;
             try {
-                await callV23({
+                await callBackend({
                     action: 'remove_ip',
                     key_code: keyCode,
                     file_name: file,
@@ -425,21 +436,20 @@
 
             try {
                 if (!checked) {
-                    await removeModOnV23(file, name);
+                    await removeModRemote(file, name);
                     if (activeFile === file) {
                         activeFile = '';
                         activeName = '';
                     }
-                    toast(`Đã tắt ${name} trên v23.php.`);
+                    toast(`Đã tắt ${name}.`);
                     return;
                 }
 
-                // Đảm bảo chỉ 1 chức năng bật: tắt chức năng cũ trước khi bật chức năng mới
                 if (activeFile && activeFile !== file) {
-                    await removeModOnV23(activeFile, activeName);
+                    await removeModRemote(activeFile, activeName);
                 }
 
-                const res = await callV23({
+                const res = await callBackend({
                     action: 'add_ip',
                     key_code: keyCode,
                     file_name: file,
@@ -450,7 +460,7 @@
                 });
 
                 if (!res || res.status !== 'success') {
-                    toast((res && res.message) || `Không bật được ${name}.`);
+                    toast(sanitizeMsg(res?.message, `Không bật được ${name}.`));
                     return;
                 }
 
@@ -465,9 +475,9 @@
 
                 activeFile = res.file || file;
                 activeName = res.mod || name;
-                toast(res.message || `Đã bật ${activeName} trên v23.php.`);
+                toast(sanitizeMsg(res.message, `Đã bật ${activeName}.`));
             } catch (_) {
-                toast('Lỗi gọi Worker.');
+                toast('Lỗi xử lý yêu cầu.');
             } finally {
                 busy = false;
                 updateActiveLabel();
@@ -477,13 +487,13 @@
 
         async function turnOffCurrent() {
             if (busy || !keyCode) return;
-            if (!activeFile) return toast('Chưa có chức năng nào đang bật.');
+            if (!activeFile) return toast('Chưa có chức năng nào bật.');
             busy = true;
             try {
-                await removeModOnV23(activeFile, activeName);
+                await removeModRemote(activeFile, activeName);
                 activeFile = '';
                 activeName = '';
-                toast('Đã tắt chức năng trên v23.php.');
+                toast('Đã tắt chức năng.');
             } finally {
                 busy = false;
                 updateActiveLabel();
@@ -494,7 +504,7 @@
         async function resetIP() {
             if (!keyCode) return toast('Chưa có Key.');
             try {
-                await callV23({
+                await callBackend({
                     action: 'reset_ip',
                     key_code: keyCode,
                     client_ip: ip,
@@ -502,7 +512,7 @@
                 });
             } catch (_) {}
             await loadIP();
-            toast('Đã reset IP.');
+            toast('Đã làm mới IP.');
         }
 
         document.getElementById('serverPortText').textContent = `${UI_SERVER}:${UI_PORT}`;
